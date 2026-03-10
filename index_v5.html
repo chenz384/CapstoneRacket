@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="zh">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Racket Viewer</title>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <style>
+    :root{
+      --bg0:#070814;
+      --bg1:#0a1530;
+      --panel: rgba(16, 18, 28, .55);
+      --border: rgba(255,255,255,.12);
+      --text: rgba(255,255,255,.92);
+      --muted: rgba(255,255,255,.68);
+      --accent: #7dd3fc;
+      --good: #22c55e;
+      --bad: #ef4444;
+      --warn: #f59e0b;
+      --shadow: 0 20px 60px rgba(0,0,0,.45);
+      --radius: 18px;
+    }
+
+    html, body { margin:0; height:100%; overflow:hidden; color:var(--text); font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, "Helvetica Neue", Arial, "Noto Sans", "PingFang SC", "Microsoft YaHei", sans-serif; }
+    body{
+      background:
+        radial-gradient(1200px 700px at 20% 10%, rgba(125,211,252,.18), transparent 55%),
+        radial-gradient(1000px 800px at 80% 20%, rgba(168,85,247,.14), transparent 55%),
+        radial-gradient(900px 600px at 55% 95%, rgba(34,197,94,.10), transparent 60%),
+        linear-gradient(120deg, var(--bg0), var(--bg1));
+    }
+
+    #stage{ position:fixed; inset:0; width:100%; height:100%; outline:none; }
+
+    .ui{ position:fixed; inset:0; pointer-events:none; }
+    .panel{
+      pointer-events:auto;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow);
+      border-radius: var(--radius);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+    }
+
+    .topbar{ position:fixed; left:18px; top:18px; display:flex; align-items:stretch; gap:12px; }
+    .brand{ padding:12px 14px; min-width: 280px; }
+    .brand h1{ margin:0; font-size: 14px; letter-spacing:.2px; display:flex; align-items:center; gap:8px; }
+    .brand .sub{ margin-top:6px; font-size: 12px; color: var(--muted); display:flex; gap:10px; flex-wrap:wrap; }
+
+    .dot{ width:10px; height:10px; border-radius:50%; background: var(--warn); box-shadow: 0 0 0 4px rgba(245,158,11,.18); display:inline-block; transform: translateY(1px); }
+    .pill{ display:inline-flex; align-items:center; gap:8px; padding:3px 8px; border-radius:999px; background: rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.08); }
+    .kv{ display:flex; gap:8px; align-items:center; }
+    .k{ color: var(--muted); }
+    .mono{ font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; }
+
+    .controls{ position:fixed; right:18px; top:18px; width: 320px; padding: 12px 12px 10px 12px; }
+    .controls .title{ font-size: 12px; color: var(--muted); margin: 0 0 10px 0; display:flex; justify-content:space-between; align-items:center; }
+    .row{ display:flex; align-items:center; justify-content:space-between; gap: 10px; padding: 8px 8px; border-radius: 12px; }
+    .row:hover{ background: rgba(255,255,255,.04); }
+    .row label{ font-size: 13px; }
+    .row small{ color: var(--muted); }
+
+    .btns{ display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; }
+    button{
+      all: unset;
+      cursor:pointer;
+      user-select:none;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: rgba(255,255,255,.06);
+      border: 1px solid rgba(255,255,255,.10);
+      font-size: 13px;
+      text-align:center;
+      flex: 1 1 140px;
+      transition: transform .08s ease, background .15s ease, border-color .15s ease;
+    }
+    button:hover{ background: rgba(255,255,255,.10); border-color: rgba(255,255,255,.16); }
+    button:active{ transform: translateY(1px); }
+    button.primary{
+      background: rgba(125,211,252,.16);
+      border-color: rgba(125,211,252,.35);
+    }
+    button.primary:hover{
+      background: rgba(125,211,252,.22);
+      border-color: rgba(125,211,252,.45);
+    }
+    button[aria-disabled="true"]{
+      opacity: .45;
+      cursor: not-allowed;
+    }
+
+    input[type="range"]{ width: 140px; accent-color: var(--accent); }
+
+    .toggle{ display:flex; align-items:center; gap:10px; }
+    .switch{
+      width: 44px; height: 26px; border-radius: 999px;
+      border: 1px solid rgba(255,255,255,.14);
+      background: rgba(255,255,255,.06);
+      position: relative; cursor: pointer; flex: none;
+    }
+    .switch::after{
+      content:""; position:absolute; top:3px; left:3px;
+      width: 20px; height: 20px; border-radius: 999px;
+      background: rgba(255,255,255,.86);
+      transition: transform .18s ease;
+    }
+    .switch[data-on="true"]{
+      background: rgba(125,211,252,.18);
+      border-color: rgba(125,211,252,.35);
+    }
+    .switch[data-on="true"]::after{ transform: translateX(18px); background: #dff3ff; }
+
+    .tips{ position:fixed; left:18px; bottom:18px; padding: 10px 12px; max-width: 560px; display:flex; gap:12px; align-items:flex-start; }
+    .tips .hint{ font-size: 12px; color: var(--muted); line-height: 1.5; }
+
+    @media (max-width: 840px){
+      .controls{ width: 280px; }
+      .brand{ min-width: 240px; }
+      .tips{ max-width: calc(100vw - 36px); }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <div class="ui">
+    <div class="topbar">
+      <div class="panel brand">
+        <h1>
+          <span class="pill">
+            <span class="dot" id="wsDot" title="WebSocket状态"></span>
+            <span id="status">Connecting…</span>
+          </span>
+          <span style="opacity:.8">Racket Viewer</span>
+        </h1>
+
+        <div class="sub">
+          <div class="kv"><span class="k">Quat</span><span class="mono" id="quat">-</span></div>
+          <div class="kv"><span class="k">FPS</span><span class="mono" id="fps">-</span></div>
+          <div class="kv"><span class="k">Last</span><span class="mono" id="age">-</span></div>
+          <div class="kv"><span class="k">Mode</span><span class="mono" id="playMode">PAUSED</span></div>
+          <div class="kv"><span class="k">Len</span><span class="mono" id="bufLen">0</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel controls" aria-label="controls">
+      <div class="title">
+        <span>Controls</span>
+        <span class="mono" id="modelState">model: -</span>
+      </div>
+
+      <div class="row">
+        <label>Grid</label>
+        <div class="toggle">
+          <div class="switch" id="toggleGrid" data-on="true" role="switch" aria-checked="true"></div>
+        </div>
+      </div>
+
+      <div class="row">
+        <label>Axes</label>
+        <div class="toggle">
+          <div class="switch" id="toggleAxes" data-on="true" role="switch" aria-checked="true"></div>
+        </div>
+      </div>
+
+      <div class="row">
+        <label>Smoothing <small class="mono" id="smoothVal">0.40</small></label>
+        <input id="smooth" type="range" min="0.0" max="1" step="0.05" value="0.4"/>
+      </div>
+
+      <div class="row">
+        <label>Auto-rotate view</label>
+        <div class="toggle">
+          <div class="switch" id="toggleAutoRotate" data-on="false" role="switch" aria-checked="false"></div>
+        </div>
+      </div>
+
+      <div class="btns">
+        <button id="btnCalibrate" style="background: #f59e0b; color: #000;">⚡ Calibrate</button>
+        <button id="btnRecord" style="background: #ef4444; color: #fff;">⏺ Record</button>
+        <button id="btnPlayRecorded" class="primary">▶ Play Recorded</button>
+        <button id="btnPlayOnce">▶ Play once</button>
+        <button id="btnReset">Reset view</button>
+        <button id="btnFS">Fullscreen</button>
+      </div>
+    </div>
+
+    <div class="panel tips">
+      <div style="font-size:14px;line-height:1;opacity:.9">🖱️</div>
+      <div class="hint">
+        鼠标拖拽旋转视角，滚轮缩放，右键平移。<br/>
+        默认<span class="mono">PAUSED</span>：不按播放按钮就不动。点击 <span class="mono">Play once</span> 会把最近几秒缓冲到的数据按固定总长度（约 3 秒）播放一遍。
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./app_v5.js"></script>
+</body>
+</html>
