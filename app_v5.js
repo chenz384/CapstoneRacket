@@ -6,6 +6,11 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 const $ = (id) => document.getElementById(id);
 
+// API 必须请求 Flask 服务器；若从 file:// 或其它端口打开页面，则固定使用 5000 端口
+const API_BASE = (typeof window !== 'undefined' && (window.location.protocol === 'file:' || window.location.port !== '5000'))
+  ? 'http://127.0.0.1:5000'
+  : '';
+
 // =========================================================================
 // 1. 动态构建“调试模式”面板 (保留你的精确初始值)
 // =========================================================================
@@ -91,7 +96,7 @@ const grassTexture = texLoader.load('https://threejs.org/examples/textures/terra
 grassTexture.wrapS = grassTexture.wrapT = THREE.RepeatWrapping;
 grassTexture.repeat.set(20, 20);
 const ground = new THREE.Mesh(new THREE.PlaneGeometry(100, 100), new THREE.MeshStandardMaterial({ map: grassTexture, color: 0x44aa44, roughness: 0.8 }));
-ground.rotation.x = -Math.PI / 2; ground.position.y = -0.9; ground.receiveShadow = true;
+ground.rotation.x = -Math.PI / 2; ground.position.y = -4.9; ground.receiveShadow = true;
 scene.add(ground);
 
 const pmrem = new THREE.PMREMGenerator(renderer);
@@ -152,7 +157,7 @@ ws.onmessage = (evt) => {
 };
 
 let playing = false, playSeq = null, playIdx = 0;
-const DATA_FPS = 60; const PLAYBACK_SPEED = 0.5; 
+const DATA_FPS = 60; const PLAYBACK_SPEED = 1.0; 
 let targetQuat = new THREE.Quaternion(0,0,0,1);
 let lastFrameT = performance.now();
 
@@ -210,14 +215,16 @@ $('btnCalibrate').addEventListener('click', async () => {
     $('playMode').textContent = 'CALIBRATING';
     
     try {
-        const resp = await fetch('/calibrate', { method: 'POST' });
+        const resp = await fetch(API_BASE + '/calibrate', { method: 'POST' });
+        if (!resp.ok) throw new Error(`Calibrate ${resp.status}: ${await resp.text()}`);
         const data = await resp.json();
         console.log('Calibration started:', data.message);
         
         // 等待校准完成（每0.5秒检查一次，最多30秒）
         for (let i = 0; i < 60; i++) {
             await new Promise(r => setTimeout(r, 500));
-            const statusResp = await fetch('/calibration-status');
+            const statusResp = await fetch(API_BASE + '/calibration-status');
+            if (!statusResp.ok) throw new Error(`Calibration-status ${statusResp.status}`);
             const status = await statusResp.json();
             if (!status.calibrating) {
                 $('playMode').textContent = 'CALIBRATED';
@@ -251,14 +258,16 @@ $('btnRecord').addEventListener('click', async () => {
     btn.textContent = '🔄 Calibrating...';
     
     try {
-        const resp = await fetch('/calibrate', { method: 'POST' });
+        const resp = await fetch(API_BASE + '/calibrate', { method: 'POST' });
+        if (!resp.ok) throw new Error(`Calibrate ${resp.status}: ${await resp.text()}`);
         const data = await resp.json();
         console.log('Calibration started:', data.message);
-        
+
         // 等待校准完成（2秒）
         for (let i = 0; i < 10; i++) {
             await new Promise(r => setTimeout(r, 300));
-            const statusResp = await fetch('/calibration-status');
+            const statusResp = await fetch(API_BASE + '/calibration-status');
+            if (!statusResp.ok) throw new Error(`Calibration-status ${statusResp.status}`);
             const status = await statusResp.json();
             if (!status.calibrating) break;
         }
@@ -276,7 +285,8 @@ $('btnRecord').addEventListener('click', async () => {
         $('playMode').textContent = 'STEP3: 录制中(5秒)';
         btn.textContent = '⏺ Recording...';
         
-        const startResp = await fetch('/start-recording', { method: 'POST' });
+        const startResp = await fetch(API_BASE + '/start-recording', { method: 'POST' });
+        if (!startResp.ok) throw new Error(`Start-recording ${startResp.status}: ${await startResp.text()}`);
         console.log('Recording started');
         
         // 录制5秒
@@ -286,12 +296,14 @@ $('btnRecord').addEventListener('click', async () => {
         }
         
         // 步骤4: 停止录制
-        const stopResp = await fetch('/stop-recording', { method: 'POST' });
+        const stopResp = await fetch(API_BASE + '/stop-recording', { method: 'POST' });
+        if (!stopResp.ok) throw new Error(`Stop-recording ${stopResp.status}: ${await stopResp.text()}`);
         const stopData = await stopResp.json();
         console.log('Recording stopped, frames:', stopData.frame_count);
         
         // 获取录制的数据
-        const dataResp = await fetch('/get-recorded-data');
+        const dataResp = await fetch(API_BASE + '/get-recorded-data');
+        if (!dataResp.ok) throw new Error(`Get-recorded-data ${dataResp.status}: ${await dataResp.text()}`);
         const dataJson = await dataResp.json();
         recordedQuaternions = dataJson.data.map(d => new THREE.Quaternion(d.x, d.y, d.z, d.w));
         
@@ -307,18 +319,20 @@ $('btnRecord').addEventListener('click', async () => {
         
     } catch (e) {
         console.error('Recording error:', e);
+        $('playMode').textContent = 'ERROR: ' + (e.message || String(e)).slice(0, 30);
         btn.disabled = false;
+        playBtn.disabled = false;
         btn.textContent = '⏺ Record';
-        $('playMode').textContent = 'ERROR';
     }
 });
 
 // 播放录制按钮
 $('btnPlayRecorded').addEventListener('click', () => {
     if (recordedQuaternions.length < 2 || playing) return;
+    console.log('First recorded quat:', recordedQuaternions[0]);
     playSeq = recordedQuaternions;
-    playIdx = 0; 
-    playing = true; 
+    playIdx = 0;
+    playing = true;
     $('playMode').textContent = `PLAYING RECORDED (${playSeq.length} frames)`;
 });
 

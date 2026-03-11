@@ -2,7 +2,7 @@
 #include <WiFi.h>
 #include <WiFiUdp.h>
 
-const char* ssid = "Birdring";
+const char* ssid = "Birdr1ng";
 const char* password = "20020717";
 
 // 你的 ESP32-C3 I2C 引脚
@@ -15,10 +15,18 @@ const uint8_t MPU = 0x68;
 // 电脑 IP 和端口
 WiFiUDP udp;
 IPAddress pcIP(192, 168, 0, 175);
-const int port = 4210;
+const int pcPort = 4210;
+const int listenPort = 4211;
+
+// 状态机
+enum State { STANDBY, CALIBRATING, RECORDING };
+State currentState = STANDBY;
 
 // 六轴原始数据
 int16_t ax, ay, az, gx, gy, gz;
+
+// UDP 缓冲区
+char incomingPacket[128];
 
 void setup() {
   Serial.begin(115200);
@@ -42,13 +50,8 @@ void setup() {
     Serial.println(err);
   }
 
-  // 唤醒 MPU
-  Wire.beginTransmission(MPU);
-  Wire.write(0x6B);   // PWR_MGMT_1
-  Wire.write(0x00);   // 唤醒
-  Wire.endTransmission();
-
-  delay(100);
+  // 初始状态：让 MPU 进入睡眠（省电）
+  mpuSleep();
 
   // 连接 WiFi
   WiFi.begin(ssid, password);
@@ -64,10 +67,36 @@ void setup() {
   Serial.print("ESP32 IP: ");
   Serial.println(WiFi.localIP());
 
-  // 启动 UDP
-  udp.begin(port);
-  Serial.print("UDP started on port ");
-  Serial.println(port);
+  // 启动 UDP（用于接收命令）
+  udp.begin(listenPort);
+  Serial.print("UDP listening on port ");
+  Serial.println(listenPort);
+
+  // 发送就绪消息给电脑
+  udp.beginPacket(pcIP, pcPort);
+  udp.print("READY");
+  udp.endPacket();
+
+  Serial.println("Waiting for commands...");
+}
+
+// 让 MPU 进入睡眠模式
+void mpuSleep() {
+  Wire.beginTransmission(MPU);
+  Wire.write(0x6B);   // PWR_MGMT_1
+  Wire.write(0x40);   // 置位 SLEEP 位
+  Wire.endTransmission();
+  Serial.println("MPU in sleep mode");
+}
+
+// 唤醒 MPU
+void mpuWake() {
+  Wire.beginTransmission(MPU);
+  Wire.write(0x6B);   // PWR_MGMT_1
+  Wire.write(0x00);   // 唤醒
+  Wire.endTransmission();
+  delay(100);  // 等待 MPU 稳定
+  Serial.println("MPU woken up");
 }
 
 bool readMPU() {
@@ -100,22 +129,60 @@ bool readMPU() {
 }
 
 void loop() {
-  if (readMPU()) {
-    char msg[100];
+  // 检查是否有 UDP 命令
+  int packetSize = udp.parsePacket();
+  if (packetSize) {
+    int len = udp.read(incomingPacket, sizeof(incomingPacket) - 1);
+    if (len > 0) {
+      incomingPacket[len] = '\0';
+    }
 
-    snprintf(msg, sizeof(msg), "%d,%d,%d,%d,%d,%d",
-             ax, ay, az, gx, gy, gz);
+    Serial.print("Received command: ");
+    Serial.println(incomingPacket);
 
-    // 串口输出
-    Serial.println(msg);
-
-    // UDP 发送
-    udp.beginPacket(pcIP, port);
-    udp.print(msg);
-    udp.endPacket();
-  } else {
-    Serial.println("Failed to read MPU");
+    if (strcmp(incomingPacket, "START_CALIBRATE") == 0) {
+      mpuWake();
+      currentState = CALIBRATING;
+      Serial.println("Mode: CALIBRATING");
+    }
+    else if (strcmp(incomingPacket, "START_RECORD") == 0) {
+      mpuWake();
+      currentState = RECORDING;
+      Serial.println("Mode: RECORDING");
+    }
+    else if (strcmp(incomingPacket, "STOP") == 0) {
+      currentState = STANDBY;
+      mpuSleep();
+      Serial.println("Mode: STANDBY");
+    }
   }
 
-  delay(10);   // 大约 100 Hz
+  // 根据状态决定是否读取 IMU
+  if (currentState != STANDBY) {
+    if (readMPU()) {
+      char msg[100];
+
+      // 添加状态前缀，方便电脑区分
+      if (currentState == CALIBRATING) {
+        snprintf(msg, sizeof(msg), "CAL,%d,%d,%d,%d,%d,%d",
+                 ax, ay, az, gx, gy, gz);
+      } else {  // RECORDING
+        snprintf(msg, sizeof(msg), "REC,%d,%d,%d,%d,%d,%d",
+                 ax, ay, az, gx, gy, gz);
+      }
+
+      // 串口输出
+      Serial.println(msg);
+
+      // UDP 发送
+      udp.beginPacket(pcIP, pcPort);
+      udp.print(msg);
+      udp.endPacket();
+    }
+
+    delay(10);   // 大约 100 Hz
+  } else {
+    // 待机状态：稍微等待一下再检查命令
+    delay(100);
+  }
 }
